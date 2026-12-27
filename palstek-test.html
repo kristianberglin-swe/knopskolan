@@ -1,4 +1,4 @@
-<!doctype html><html lang="sv"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Knopskolan · Pålstek</title><style>
+<!doctype html><html lang="sv"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Knopskolan · Pålstek</title><meta name="rope-material" content="woven-v3"><style>
 *{box-sizing:border-box}body{margin:0;background:#112c24;color:#edf4e9;font:16px system-ui}main{max-width:1220px;margin:auto;padding:20px}h1{font-size:clamp(34px,5vw,56px);margin:0 0 6px}header{margin-bottom:20px}header p{margin:0;color:#a6c4b8}.panel{background:#1b3c32;border:1px solid #3c5a50;border-radius:20px;padding:18px}.stage{height:clamp(340px,64vh,640px);position:relative;background:#e8e9df;border-radius:15px;overflow:hidden}canvas{width:100%;height:100%;display:block;touch-action:none}.tip{position:absolute;top:12px;left:12px;color:#23483f;background:#fffefaed;padding:8px 11px;border-radius:8px;font-size:13px;pointer-events:none}.toolbar,.steps{display:flex;flex-wrap:wrap;gap:8px;margin:12px 0}button,select{background:#294f43;color:#fff;border:1px solid #54766a;border-radius:9px;padding:11px 15px;font:inherit;cursor:pointer}button.active,button.primary{background:#f9b46b;color:#21382c;border-color:#f9b46b;font-weight:750}button:focus-visible,select:focus-visible,input:focus-visible{outline:3px solid #ffe4a3}button:disabled{opacity:.45}input[type=range]{width:100%;accent-color:#f9b46b}h2{font-size:26px;margin:16px 0 5px}#desc{margin:4px 0 12px;min-height:44px;line-height:1.55}.legend{display:flex;gap:22px;flex-wrap:wrap;color:#c9dbd2;font-size:14px}.dot{display:inline-block;width:12px;height:12px;border-radius:50%;margin-right:5px}.meta{display:flex;justify-content:space-between;color:#c7d9ca;font-size:13px}footer{font-size:13px;color:#adc9bb;margin:15px 2px;line-height:1.5}.stage:fullscreen{height:100vh}.stage:fullscreen canvas{height:100vh}@media(max-width:600px){main{padding:10px}.panel{padding:9px}.toolbar button{padding:9px}h2{font-size:21px}}
 </style></head><body><main><header><h1>Knopskolan · Pålstek</h1><p>Följ den orange repänden genom knopen.</p></header><section class="panel"><div class="stage" id="stage"><canvas id="view" aria-label="Interaktiv tredimensionell repmodell"></canvas><div class="tip">Dra för att rotera · scrolla för att zooma</div></div><div class="toolbar"><button id="front">Framifrån</button><button id="side">Sidan</button><button id="back">Bakifrån</button><button id="whole">Hela repet</button><button id="full">Helskärm</button></div><div class="legend"><span><i class="dot" style="background:#2777a4"></i>Stående part</span><span><i class="dot" style="background:#e78329"></i>Arbetsände · samma rep</span></div><h2 id="title"></h2><p id="desc"></p><input id="scrub" type="range" min="0" max="1000" value="0" aria-label="Animationsposition"><div class="meta"><span id="clock">0:00</span><span>0:34</span></div><div class="toolbar"><button class="primary" id="play">▶ Spela upp</button><button id="prev">← Föregående</button><button id="next">Nästa →</button><button id="repeat">Upprepa</button><button id="restart">Börja om</button><select id="speed" aria-label="Hastighet"><option value="0.5">Extra långsamt</option><option value="1" selected>Långsamt</option><option value="2">Snabbare</option></select></div><div class="steps" id="steps"></div></section><footer>Testversion · En styrd repbana med konstant längd, där repet matas från den stående parten utanför närbilden. Åtdragningen är modellerad. Den visar geometrin och är ännu inte en verifierad simulering av handknytning. Använd inte som facit för säkerhetskritiska knopar.</footer></main>
 <script>
@@ -7,10 +7,49 @@ const $=id=>document.getElementById(id);
 let canvas=$('view'),gl=null,ctx=null,attrs,uniforms,buf,idx;
 try {gl=canvas.getContext('webgl',{antialias:true,alpha:false})} catch(e) {console.warn(e)}
 const add=(a,b)=>a.map((v,i)=>v+b[i]),sub=(a,b)=>a.map((v,i)=>v-b[i]),mul=(a,s)=>a.map(v=>v*s),dot=(a,b)=>a.reduce((s,v,i)=>s+v*b[i],0),cross=(a,b)=>[a[1]*b[2]-a[2]*b[1],a[2]*b[0]-a[0]*b[2],a[0]*b[1]-a[1]*b[0]],norm=a=>Math.hypot(...a),unit=a=>mul(a,1/(norm(a)||1)),lerp=(a,b,t)=>a.map((v,i)=>v+(b[i]-v)*t),clamp=(x,l,h)=>Math.max(l,Math.min(h,x));
+// Procedural woven rope material: two diagonal yarn families alternate over/under.
+const TEX=128,CIRC=2*Math.PI*DATA.radius,LEVELS=12;
+function yarnTile(orange,brightness=1){
+  const c=document.createElement('canvas');c.width=c.height=TEX;
+  const g=c.getContext('2d'),img=g.createImageData(TEX,TEX),px=img.data;
+  for(let y=0;y<TEX;y++)for(let x=0;x<TEX;x++){
+    const u=(x+.5)/TEX,v=(y+.5)/TEX;
+    const a=8*(u+v),b=8*(u-v),ia=Math.floor(a),ib=Math.floor(b);
+    const top=(ia+ib)%2===0,k=top?ia:ib,z=top?a-ia:b-ib,along=top?b:a;
+    const ridge=Math.max(0,Math.sin(Math.PI*z)),grain=.88+.12*Math.sin(2*Math.PI*(z*6+.08*Math.sin(along*6.283)));
+    const yarn=((k%8)+8)%8, fleck=top&&yarn===1;
+    const base=orange?(fleck?[255,206,132]:yarn%3===0?[226,114,34]:[244,151,51]):fleck?[232,116,53]:yarn%3===0?[112,192,218]:[27,128,184];
+    const edge=.32+.68*Math.pow(ridge,.55),fibers=.8+.24*grain;
+    const sheen=27*Math.pow(ridge,2)*(.6+.4*Math.sin(along*6.283*3));
+    const i=4*(y*TEX+x);
+    for(let j=0;j<3;j++)px[i+j]=Math.round(clamp((base[j]*edge*fibers+sheen)*brightness,0,255));
+    px[i+3]=255;
+  }
+  g.putImageData(img,0,0);return c;
+}
+const tiles=[yarnTile(false),yarnTile(true)];
+function guideLengthForTexture(){return guide(DATA.controls).total/CIRC}
+function loadTexture(image,number){
+  const texture=gl.createTexture();gl.activeTexture(gl.TEXTURE0+number);gl.bindTexture(gl.TEXTURE_2D,texture);
+  gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA,gl.RGBA,gl.UNSIGNED_BYTE,image);
+  gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_WRAP_S,gl.REPEAT);gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_WRAP_T,gl.REPEAT);
+  gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MIN_FILTER,gl.LINEAR_MIPMAP_LINEAR);gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MAG_FILTER,gl.LINEAR);gl.generateMipmap(gl.TEXTURE_2D);
+  return texture;
+}
 function compile(type,src){const s=gl.createShader(type);gl.shaderSource(s,src);gl.compileShader(s);if(!gl.getShaderParameter(s,gl.COMPILE_STATUS))throw Error(gl.getShaderInfoLog(s));return s}
-const R=1100,S=16;const indices=[];for(let i=0;i<R-1;i++)for(let j=0;j<S;j++){const a=i*S+j,b=i*S+(j+1)%S,c=b+S,d=a+S;indices.push(a,b,d,b,c,d)}const cap0=R*S,cap1=cap0+1;for(let j=0;j<S;j++){const n=(j+1)%S;indices.push(cap0,n,j,cap1,(R-1)*S+j,(R-1)*S+n)}const verts=new Float32Array((R*S+2)*8);
+const R=1100,S=24,K=S+1;const indices=[];for(let i=0;i<R-1;i++)for(let j=0;j<S;j++){const a=i*K+j,b=a+1,c=b+K,d=a+K;indices.push(a,b,d,b,c,d)}const cap0=R*K,cap1=cap0+1;for(let j=0;j<S;j++){const n=(j+1)%S;indices.push(cap0,n,j,cap1,(R-1)*K+j,(R-1)*K+n)}const verts=new Float32Array((R*K+2)*8);
 if(gl){try{
-const pr=gl.createProgram();gl.attachShader(pr,compile(gl.VERTEX_SHADER,`attribute vec3 p,n;attribute vec2 uv;uniform vec3 right,up,forward,target;uniform vec2 scale;varying vec3 N,P;varying vec2 V;void main(){vec3 q=p-target;gl_Position=vec4(dot(q,right)*scale.x,dot(q,up)*scale.y,-dot(q,forward)/40.,1.);N=n;P=p;V=uv;}`));gl.attachShader(pr,compile(gl.FRAGMENT_SHADER,`precision mediump float;varying vec3 N,P;varying vec2 V;uniform vec3 forward;void main(){vec3 n=normalize(N);vec3 light=normalize(vec3(-.6,.9,1.3));float diffuse=max(0.,dot(n,light));float fill=max(0.,dot(n,normalize(vec3(.6,-.2,-1.))));float spec=pow(max(0.,dot(n,normalize(light+forward))),24.);vec3 col=mix(vec3(.06,.32,.54),vec3(.85,.27,.055),smoothstep(.749,.751,V.x));float texture=1.+.035*sin(6.283*(V.y*5.+V.x*170.))+.025*sin(6.283*(V.y*5.-V.x*170.));gl_FragColor=vec4(pow(col*(.45+.70*diffuse+.15*fill)*texture+vec3(.15*spec),vec3(.9)),1.);}`));gl.linkProgram(pr);if(!gl.getProgramParameter(pr,gl.LINK_STATUS))throw Error(gl.getProgramInfoLog(pr));gl.useProgram(pr);gl.enable(gl.DEPTH_TEST);gl.clearColor(.91,.92,.88,1);attrs=['p','n','uv'].map(x=>gl.getAttribLocation(pr,x));uniforms=Object.fromEntries(['right','up','forward','target','scale'].map(x=>[x,gl.getUniformLocation(pr,x)]));buf=gl.createBuffer(),idx=gl.createBuffer();gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER,idx);gl.bufferData(gl.ELEMENT_ARRAY_BUFFER,new Uint16Array(indices),gl.STATIC_DRAW);
+const pr=gl.createProgram();gl.attachShader(pr,compile(gl.VERTEX_SHADER,`attribute vec3 p,n;attribute vec2 uv;uniform vec3 right,up,forward,target;uniform vec2 scale;varying vec3 N,P;varying vec2 V;void main(){vec3 q=p-target;gl_Position=vec4(dot(q,right)*scale.x,dot(q,up)*scale.y,-dot(q,forward)/40.,1.);N=n;P=p;V=uv;}`));gl.attachShader(pr,compile(gl.FRAGMENT_SHADER,`precision mediump float;
+varying vec3 N,P;varying vec2 V;
+uniform vec3 forward;uniform sampler2D blueTex,orangeTex;uniform float materialScale;
+void main(){
+  vec3 n=normalize(N),light=normalize(vec3(-.6,.9,1.3));
+  float diffuse=max(0.,dot(n,light)),fill=max(0.,dot(n,normalize(vec3(.6,-.2,-1.))));
+  float spec=pow(max(0.,dot(n,normalize(light+forward))),18.);
+  vec2 texUV=vec2(V.y,V.x*materialScale);
+  vec3 col=mix(texture2D(blueTex,texUV).rgb,texture2D(orangeTex,texUV).rgb,smoothstep(.749,.751,V.x));
+  gl_FragColor=vec4(clamp(col*(.49+.68*diffuse+.15*fill)+vec3(.035*spec),0.,1.),1.);
+}`));gl.linkProgram(pr);if(!gl.getProgramParameter(pr,gl.LINK_STATUS))throw Error(gl.getProgramInfoLog(pr));gl.useProgram(pr);loadTexture(tiles[0],0);loadTexture(tiles[1],1);gl.uniform1i(gl.getUniformLocation(pr,'blueTex'),0);gl.uniform1i(gl.getUniformLocation(pr,'orangeTex'),1);gl.uniform1f(gl.getUniformLocation(pr,'materialScale'),guideLengthForTexture());gl.enable(gl.DEPTH_TEST);gl.clearColor(.91,.92,.88,1);attrs=['p','n','uv'].map(x=>gl.getAttribLocation(pr,x));uniforms=Object.fromEntries(['right','up','forward','target','scale'].map(x=>[x,gl.getUniformLocation(pr,x)]));buf=gl.createBuffer(),idx=gl.createBuffer();gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER,idx);gl.bufferData(gl.ELEMENT_ARRAY_BUFFER,new Uint16Array(indices),gl.STATIC_DRAW);
 }catch(err){console.warn('WebGL init:',err);gl=null}}
 if(!gl){
   const fresh=canvas.cloneNode(false);canvas.replaceWith(fresh);canvas=fresh;
@@ -18,13 +57,15 @@ if(!gl){
   if(!ctx){$('desc').textContent='Grafikmotorn kunde inte starta. Öppna sidan i en annan webbläsare.';throw Error('Canvas 2D saknas')}
 }
 canvas.dataset.renderer=gl?'webgl':'canvas2d';
+const patterns=ctx&&typeof DOMMatrix!=='undefined'?Array.from({length:2},(_,m)=>Array.from({length:LEVELS},(_,i)=>ctx.createPattern(yarnTile(Boolean(m),.46+.85*i/(LEVELS-1)),'repeat'))):null;
+
 function bez(a,t){const u=1-t;return [0,1,2].map(j=>u*u*u*a[0][j]+3*u*u*t*a[1][j]+3*u*t*t*a[2][j]+t*t*t*a[3][j])}
 function guide(ctrl){let p=[],length=[0],marks=[0];for(let i=0;i<ctrl.length;i++){for(let j=0;j<64;j++){let q=bez(ctrl[i],j/64);if(p.length)length.push(length[length.length-1]+norm(sub(q,p[p.length-1])));p.push(q)}if(i>0)marks.push(length[length.length-64])}p.push(ctrl.at(-1)[3]);length.push(length.at(-1)+norm(sub(p.at(-1),p.at(-2))));marks.push(length.at(-1));return {p,length,marks,total:length.at(-1),tangent:unit(sub(ctrl[0][1],ctrl[0][0]))}}
 const base=guide(DATA.controls),total=base.total;function point(g,a){if(a<=0)return add(g.p[0],mul(g.tangent,a));a=Math.min(a,g.total);let lo=0,hi=g.length.length-1;while(hi-lo>1){let m=(lo+hi)>>1;if(g.length[m]<=a)lo=m;else hi=m}return lerp(g.p[lo],g.p[hi],(a-g.length[lo])/(g.length[hi]-g.length[lo]||1))}
 const stepStarts=[0,2,6,12,18,24,29];const phases=[{t:0,mark:1,title:'1. Börja med repet',text:'Den fria änden är orange. Den stående parten fortsätter uppåt.'},{t:6,mark:7,title:'2. Forma den lilla öglan',text:'Låt repänden gå runt och över den stående parten så att den lilla öglan bildas.'},{t:12,mark:12,title:'3. Forma den stora öglan',text:'Låt repet bilda den stora öglan som ska bli fast.'},{t:18,mark:16,title:'4. Genom den lilla öglan',text:'För den orange änden från baksidan genom öppningen, fram mot dig.'},{t:24,mark:22,title:'5. Runt den stående parten',text:'För änden runt den stående parten. Rotera modellen för att följa rörelsen bakom repet.'},{t:29,mark:26,title:'6. Tillbaka genom öglan',text:'För änden tillbaka genom den lilla öglan och nedåt.'},{t:34,mark:26,title:'7. Forma och dra åt',text:'Studera hur den lilla öglan blir tätare. Den stora öglan finns kvar.'}];
 let time=0,playing=false,stopAt=34,last=0,dirty=true,yaw=0,pitch=0,zoom=1,center=[0,.25,0],drag=null,step=-1;
 function position(t){if(t>=29){let u=clamp((t-29)/5,0,1);u=u*u*(3-2*u);let a=u<=.5?DATA.controls:DATA.middle,b=u<=.5?DATA.middle:DATA.compact,v=u<=.5?u*2:(u-.5)*2;const g=guide(a.map((x,i)=>x.map((y,j)=>lerp(y,b[i][j],v))));return {g,end:g.total}}let i=0;while(i+1<phases.length&&phases[i+1].t<=t)i++;const a=phases[i],b=phases[i+1],u=i===0?clamp((t-2)/4,0,1):(t-a.t)/(b.t-a.t);return {g:base,end:base.marks[a.mark]+u*(base.marks[b.mark]-base.marks[a.mark])}}
-function make(t){let {g,end}=position(t),p=[];for(let i=0;i<R;i++)p.push(point(g,end-total+total*i/(R-1)));let old=null;for(let i=0;i<R;i++){let tg=unit(sub(p[Math.min(R-1,i+1)],p[Math.max(0,i-1)])),normal;if(!old)normal=unit(cross(tg,Math.abs(tg[2])<.9?[0,0,1]:[1,0,0]));else normal=unit(sub(old,mul(tg,dot(old,tg))));if(norm(normal)<.01)normal=unit(cross(tg,[1,0,0]));old=normal;const b=unit(cross(tg,normal));for(let j=0;j<S;j++){let a=2*Math.PI*j/S,n=add(mul(normal,Math.cos(a)),mul(b,Math.sin(a))),q=add(p[i],mul(n,DATA.radius)),k=(i*S+j)*8;verts.set([...q,...n,i/(R-1),j/S],k)}}for(const [i,endcap] of [[0,cap0],[R-1,cap1]]){let n=i===0?unit(sub(p[0],p[1])):unit(sub(p[R-1],p[R-2]));verts.set([...p[i],...n,i/(R-1),.5],endcap*8)}if(gl){gl.bindBuffer(gl.ARRAY_BUFFER,buf);gl.bufferData(gl.ARRAY_BUFFER,verts,gl.DYNAMIC_DRAW);for(let i=0;i<3;i++){gl.enableVertexAttribArray(attrs[i]);gl.vertexAttribPointer(attrs[i],i===2?2:3,gl.FLOAT,false,32,i===0?0:i===1?12:24)}}dirty=false}
+function make(t){let {g,end}=position(t),p=[];for(let i=0;i<R;i++)p.push(point(g,end-total+total*i/(R-1)));let old=null;for(let i=0;i<R;i++){let tg=unit(sub(p[Math.min(R-1,i+1)],p[Math.max(0,i-1)])),normal;if(!old)normal=unit(cross(tg,Math.abs(tg[2])<.9?[0,0,1]:[1,0,0]));else normal=unit(sub(old,mul(tg,dot(old,tg))));if(norm(normal)<.01)normal=unit(cross(tg,[1,0,0]));old=normal;const b=unit(cross(tg,normal));for(let j=0;j<=S;j++){let a=2*Math.PI*j/S,n=add(mul(normal,Math.cos(a)),mul(b,Math.sin(a))),q=add(p[i],mul(n,DATA.radius)),k=(i*K+j)*8;verts.set([...q,...n,i/(R-1),j/S],k)}}for(const [i,endcap] of [[0,cap0],[R-1,cap1]]){let n=i===0?unit(sub(p[0],p[1])):unit(sub(p[R-1],p[R-2]));verts.set([...p[i],...n,i/(R-1),.5],endcap*8)}if(gl){gl.bindBuffer(gl.ARRAY_BUFFER,buf);gl.bufferData(gl.ARRAY_BUFFER,verts,gl.DYNAMIC_DRAW);for(let i=0;i<3;i++){gl.enableVertexAttribArray(attrs[i]);gl.vertexAttribPointer(attrs[i],i===2?2:3,gl.FLOAT,false,32,i===0?0:i===1?12:24)}}dirty=false}
 // Software 3D: samma rörmesh, ortografisk projektion och djupsorterade ytor.
 const ringIds=[];for(let i=0;i<R-1;i+=3)ringIds.push(i);ringIds.push(R-1);
 function software(f,r,u,sx,sy){
@@ -32,30 +73,42 @@ function software(f,r,u,sx,sy){
   ctx.fillStyle='#e8ebe1';ctx.fillRect(0,0,w,h);
   const pos=new Float64Array(ringIds.length*S*3),faces=[];
   for(let i=0;i<ringIds.length;i++)for(let j=0;j<S;j++){
-    const k=(ringIds[i]*S+j)*8,l=(i*S+j)*3,p=[verts[k]-center[0],verts[k+1]-center[1],verts[k+2]-center[2]];
+    const k=(ringIds[i]*K+j)*8,l=(i*S+j)*3,p=[verts[k]-center[0],verts[k+1]-center[1],verts[k+2]-center[2]];
     pos[l]=w*(.5+.5*dot(p,r)*sx);pos[l+1]=h*(.5-.5*dot(p,u)*sy);pos[l+2]=dot(p,f);
   }
-  function face(ids,n,t){
+  function face(ids,n,t,uv=null){
     if(dot(n,f)<-.12)return;
     let depth=0,minX=Infinity,maxX=-Infinity,minY=Infinity,maxY=-Infinity;
     for(const k of ids){depth+=pos[k+2];minX=Math.min(minX,pos[k]);maxX=Math.max(maxX,pos[k]);minY=Math.min(minY,pos[k+1]);maxY=Math.max(maxY,pos[k+1])}
     if(maxX<0||minX>w||maxY<0||minY>h)return;
-    const intensity=.45+.70*Math.max(0,dot(n,light))+.15*Math.max(0,dot(n,fill)),spec=.15*Math.pow(Math.max(0,dot(n,half)),24);
-    const base=t>.75?[.85,.27,.055]:[.06,.32,.54];
-    const col=base.map(v=>Math.round(255*clamp(Math.pow(v*intensity+spec,.9),0,1)));
-    faces.push({ids,depth:depth/ids.length,color:'rgb('+col.join(',')+')'});
+    const intensity=.49+.68*Math.max(0,dot(n,light))+.15*Math.max(0,dot(n,fill)),spec=.035*Math.pow(Math.max(0,dot(n,half)),18);
+    const m=t>.75?1:0,base=m?[.90,.43,.12]:[.12,.50,.70];
+    const col=base.map(v=>Math.round(255*clamp(v*intensity+spec,0,1)));
+    const level=Math.round(clamp((intensity-.46)/.85,0,1)*(LEVELS-1));
+    faces.push({ids,depth:depth/ids.length,color:'rgb('+col.join(',')+')',m,level,uv});
   }
   for(let i=0;i<ringIds.length-1;i++)for(let j=0;j<S;j++){
     const j2=(j+1)%S,a=(i*S+j)*3,b=(i*S+j2)*3,c=((i+1)*S+j2)*3,d=((i+1)*S+j)*3;
-    const k=(ringIds[i]*S+j)*8,k2=(ringIds[i+1]*S+j2)*8;
+    const k=(ringIds[i]*K+j)*8,k2=(ringIds[i+1]*K+j2)*8;
     const n=unit([verts[k+3]+verts[k2+3],verts[k+4]+verts[k2+4],verts[k+5]+verts[k2+5]]);
-    face([a,b,c,d],n,(ringIds[i]+ringIds[i+1])/(2*(R-1)));
+    face([a,b,c,d],n,(ringIds[i]+ringIds[i+1])/(2*(R-1)),[j*TEX/S,ringIds[i]/(R-1)*total/CIRC*TEX,(ringIds[i+1]-ringIds[i])/(R-1)*total/CIRC*TEX]);
   }
   for(const [i,cap] of [[0,cap0],[ringIds.length-1,cap1]]){
     const k=cap*8;face(Array.from({length:S},(_,j)=>(i*S+j)*3),[verts[k+3],verts[k+4],verts[k+5]],i?1:0);
   }
   faces.sort((a,b)=>a.depth-b.depth);ctx.lineJoin='round';ctx.lineWidth=.75;
-  for(const face of faces){ctx.beginPath();face.ids.forEach((k,i)=>i?ctx.lineTo(pos[k],pos[k+1]):ctx.moveTo(pos[k],pos[k+1]));ctx.closePath();ctx.fillStyle=ctx.strokeStyle=face.color;ctx.fill();ctx.stroke()}
+  for(const face of faces){
+    ctx.beginPath();face.ids.forEach((k,i)=>i?ctx.lineTo(pos[k],pos[k+1]):ctx.moveTo(pos[k],pos[k+1]));ctx.closePath();
+    let paint=face.color;
+    if(patterns&&face.uv){
+      const [a,b,,d]=face.ids,[tx,ty,dy]=face.uv,dx=TEX/S;
+      const ma=(pos[b]-pos[a])/dx,mb=(pos[b+1]-pos[a+1])/dx,mc=(pos[d]-pos[a])/dy,md=(pos[d+1]-pos[a+1])/dy;
+      if(Math.abs(ma*md-mb*mc)>.00001){
+        const pat=patterns[face.m][face.level];if(pat){pat.setTransform(new DOMMatrix([ma,mb,mc,md,pos[a]-ma*tx-mc*ty,pos[a+1]-mb*tx-md*ty]));paint=pat}
+      }
+    }
+    ctx.fillStyle=ctx.strokeStyle=paint;ctx.fill();ctx.stroke();
+  }
 }
 function resize(){const pixelRatio=Math.min(devicePixelRatio,gl?2:1.5),w=Math.max(1,Math.round(canvas.clientWidth*pixelRatio)),h=Math.max(1,Math.round(canvas.clientHeight*pixelRatio));if(canvas.width!==w||canvas.height!==h){canvas.width=w;canvas.height=h}if(gl)gl.viewport(0,0,w,h)}
 function draw(){resize();if(dirty)make(time);const f=[Math.sin(yaw)*Math.cos(pitch),Math.sin(pitch),Math.cos(yaw)*Math.cos(pitch)],r=unit(cross([0,1,0],f)),u=cross(f,r);let aspect=canvas.width/canvas.height,sy=zoom/3.15,sx=sy/aspect;if(aspect<.65){sx=zoom/2.1;sy=sx*aspect}if(!gl){software(f,r,u,sx,sy);return}gl.uniform3fv(uniforms.forward,f);gl.uniform3fv(uniforms.right,r);gl.uniform3fv(uniforms.up,u);gl.uniform3fv(uniforms.target,center);gl.uniform2f(uniforms.scale,sx,sy);gl.clear(gl.COLOR_BUFFER_BIT|gl.DEPTH_BUFFER_BIT);gl.drawElements(gl.TRIANGLES,indices.length,gl.UNSIGNED_SHORT,0)}
