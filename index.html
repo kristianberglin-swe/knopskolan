@@ -47,8 +47,8 @@ header{background:#0b3524;color:var(--white);padding:20px max(20px,calc((100vw -
 /* Fyra nivåer – två kolumner ger plats för långa etiketter även på mobilen. */
 .self-assessment{grid-template-columns:repeat(2,minmax(0,1fr));gap:6px}
 .rating-btn{white-space:normal;overflow-wrap:normal;padding:8px 5px}
-.rating-btn[data-rating="blind"]{background:#e8e7f8;border-color:#c8c0eb;color:#4d377f}
-.rating-btn[data-rating="blind"][aria-pressed="true"]{background:#5940a0;color:#fff}
+.rating-btn[data-rating="blind"]{background:linear-gradient(135deg,#fff1ad,#e5b344 55%,#f8dd81);border-color:#c79b33;color:#5a3b08}
+.rating-btn[data-rating="blind"][aria-pressed="true"]{background:linear-gradient(135deg,#ffe9a0,#d69b24 55%,#f9d56a);color:#4b3005;border-color:#90600b;box-shadow:inset 0 0 0 2px #90600b,0 2px 6px #b58a3340}
 .quiz-entry{display:flex;align-items:center;justify-content:space-between;gap:18px;background:var(--forest);color:var(--white);border-radius:var(--radius);padding:20px 24px;margin-bottom:24px}
 .quiz-entry h2{margin:0 0 5px;font-size:1.35rem}.quiz-entry p{margin:0;color:#d9e8dc;font-size:.95rem}.quiz-entry .btn{flex-shrink:0}
 .quiz-panel{max-width:760px;margin:0 auto;text-align:center;padding:clamp(20px,4vw,36px)}
