@@ -15,6 +15,7 @@ header{background:#0b3524;color:var(--white);padding:20px max(20px,calc((100vw -
 .card h3{line-height:1.2;min-height:2.4em;margin:0;align-content:center}
 .card .tag{min-height:1.25em;display:block}
 .card p{line-height:1.48}
+.card-name{min-width:0}.card-name-meta{font-size:.82rem;line-height:1.35;color:var(--muted);margin-top:4px;overflow-wrap:anywhere}
 .card .btn{align-self:end}
 .knot-photo{display:flex;flex-direction:column;gap:7px;min-width:0}
 .knot-photo img{width:100%;height:auto;aspect-ratio:4/3;object-fit:contain;object-position:center;background:#fff;padding:10px;border:1px solid var(--line);border-radius:11px}
@@ -135,7 +136,7 @@ const RATING_OPTIONS=[['no','Kan ej'],['ok','Kan ok'],['good','Kan bra'],['blind
 let ratings={};try{const saved=JSON.parse(localStorage.getItem(RATING_KEY)||'{}');if(saved&&typeof saved==='object'&&!Array.isArray(saved)){for(const k of KNOTS){if(RATING_OPTIONS.some(([v])=>v===saved[k.id]))ratings[k.id]=saved[k.id]}if(Object.keys(saved).some(id=>!KNOTS.some(k=>k.id===id)))localStorage.setItem(RATING_KEY,JSON.stringify(ratings))}}catch{}
 function assessment(k){return '<div class="self-assessment" role="group" aria-label="'+esc('Självbedömning: '+k.name)+'" data-knot="'+esc(k.id)+'" data-unanswered="'+(ratings[k.id]===undefined)+'">'+RATING_OPTIONS.map(([value,label])=>'<button type="button" class="rating-btn" data-rating="'+value+'" aria-pressed="'+((ratings[k.id]??'no')===value)+'">'+label+'</button>').join('')+'</div>'}
 function setRating(id,value){if(!KNOTS.some(k=>k.id===id)||!RATING_OPTIONS.some(([v])=>v===value))return;ratings[id]=value;try{localStorage.setItem(RATING_KEY,JSON.stringify(ratings))}catch{}}
-function renderCards(){$('cards').innerHTML=KNOTS.map(k=>'<article class="card" id="card-'+esc(k.id)+'" tabindex="-1">'+knotPhoto(k)+'<h3>'+esc(k.name)+'</h3><span class="tag">'+esc(k.type)+'</span><p>'+esc(k.intro)+'</p>'+assessment(k)+'<a class="btn" href="#'+esc(k.id)+'">Visa knop →</a></article>').join('')}
+function renderCards(){$('cards').innerHTML=KNOTS.map(k=>'<article class="card" id="card-'+esc(k.id)+'" tabindex="-1">'+knotPhoto(k)+'<div class="card-name"><h3>'+esc(k.name)+'</h3>'+(k.english?'<div class="card-name-meta" lang="en">'+esc(k.english)+'</div>':'')+(k.aliases?'<div class="card-name-meta">Kallas även: '+esc(k.aliases)+'</div>':'')+(k.id==='tarp'?'<div class="card-name-meta">Inte ett officiellt knopnamn.</div>':'')+'</div><span class="tag">'+esc(k.type)+'</span><p>'+esc(k.intro)+'</p>'+assessment(k)+'<a class="btn" href="#'+esc(k.id)+'">Visa knop →</a></article>').join('')}
 const NOTE_KEY='knopskolan-note-v1:';
 const noteMemory=new Map();
 function readKnotNote(id){if(noteMemory.has(id))return noteMemory.get(id);try{return localStorage.getItem(NOTE_KEY+id)||''}catch{return ''}}
